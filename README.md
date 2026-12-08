@@ -1,201 +1,303 @@
-# GammaBright · 电脑亮度
+# 电脑亮度控制 · DfyBrightnessCtl
 
-> 给「独显直连」笔记本用的屏幕亮度调节工具。
-> 当 Windows 设置里**根本没有亮度滑块**时，用它把屏幕调暗或调亮。
+> 给「Windows 亮度滑块整个消失」的独显直连笔记本用的亮度调节工具。
+> 单文件 EXE，**不需要安装 Python、不需要装运行库、双击就能用**。
 
-- 语言：Python（标准库 + Windows 系统 DLL，零第三方依赖）
-- 授权：**MIT-0**（MIT No Attribution，随便用，不用署名）
-- 平台：Windows 10 / 11 x64
+![license](https://img.shields.io/badge/license-MIT--0-blue)
+![platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey)
+![python](https://img.shields.io/badge/python-3.9%2B-yellow)
 
 ---
 
-## 一、这个工具解决什么
+## 一、它解决什么问题
 
-某些游戏本（尤其是开了 **MUX 独显直连**的机型）会出现这个现象：
+不少游戏本（尤其是开了 **MUX 独显直连** 的机型）会出现这种情况：
 
-- 「设置 → 系统 → 显示」里**找不到亮度滑块**——不是灰掉，是整条不存在；
+- `设置 → 系统 → 显示` 里**「亮度」整栏不见了**，不是灰掉，是根本没有；
 - `Fn + 亮度键` 没反应；
-- 第三方调亮度小工具（走 WMI 或 EC 的）全部无效。
+- 网上说的「电源选项里调」也没用。
 
-GammaBright 换一条完全不同的路：**改显卡输出末段的 gamma 曲线**。
-它不碰背光，只说“把画面整体压暗/提亮”，但视觉上就是你要的效果。
-
-实测有效机型：机械革命 23090RA98C（i7-12650H + RTX 4060 Laptop，独显直连）。
-
----
+这不是系统坏了，是**硬件拓扑**导致的，见下文技术原理。本工具绕过那条断掉的链路，
+直接改写显卡的输出曲线来做「亮度」调节。
 
 ## 二、快速开始
 
-### 方式 A：下载成品（推荐）
+### 方式 A：直接用（推荐，零依赖）
 
-1. 到 [Releases](../../releases) 下载 `GammaBright-<版本>-win64.zip`；
-2. 解压到任意目录（**不要放在需要管理员权限才可写的目录**，配置要写同目录）；
-3. 双击 `GammaBright.exe`。
+1. 到 [Releases](../../releases) 下载 `GammaBright.exe`；
+2. 放到任意目录（建议不要放 C 盘根目录或 Program Files，避免权限问题）；
+3. 双击运行 → 拖滑条即可。
+
+无需安装、无需 .NET、无需 Python、无需管理员权限。
 
 ### 方式 B：从源码跑
 
-```bat
-:: 需要 Python 3.8+
-python gammabright.pyw
+```bash
+pip install pillow pystray
+pythonw gammabright.pyw
 ```
 
-想让它不弹黑框，把扩展名改成 `.pyw`，或用 `pythonw.exe` 启动。
+## 三、功能
 
-### 操作
-
-| 操作 | 效果 |
+| 功能 | 说明 |
 |---|---|
-| 拖滑条 | 20% ~ 200%，即时生效 |
-| `←` / `→` | 每次 ±5% |
-| 预设按钮 | 极暗 30 / 夜间 50 / 舒适 75 / 日常 100 / 最亮 140 |
-| `Esc` 或关窗 | 退出并**自动复位到 100%** |
+| 亮度滑条 | 20% ~ 200%，实时生效 |
+| 5 个预设 | 极暗 30 / 夜间 50 / 舒适 75 / 日常 100 / 最亮 140 |
+| 键盘操作 | `←` `→` 微调 5%，`Esc` 关闭 |
+| **关闭 = 收进托盘** | 点 × 不退出，亮度继续保持，托盘图标常驻 |
+| **托盘图标自绘** | 用 Pillow 在内存里画太阳，不引用任何外部图片文件 |
+| **图标自动固定到可见区** | 首次运行自动写 `IsPromoted`，不会被 Win11 折叠进「向上箭头」溢出区 |
+| **开机自启（可选）** | 托盘菜单里勾选，写 `HKCU\...\Run`，无需管理员；默认关闭 |
+| 单实例 | 重复双击不会开第二个，而是把已隐藏的窗口唤回前台 |
+| 配置持久化 | 亮度值存 `GammaBright.json`，下次启动恢复 |
 
-设置存在程序同目录的 `gammabright.json`，下次打开接着用。
+## 四、技术原理
 
-### 命令行（脚本 / 开机自启）
+### 4.1 为什么系统亮度滑块会消失
 
-```bat
-GammaBright.exe --set 60 --exit     :: 设成 60% 立刻退出，不留窗口
-GammaBright.exe --set 100 --exit    :: 复位
-GammaBright.exe                     :: 打开界面
-GammaBright.exe --help
-```
-
-开机自动调暗：`Win+R` → `shell:startup` → 放一个快捷方式，目标写
-`"...\GammaBright.exe" --set 50 --exit`。
-
----
-
-## 三、技术原理
-
-### 3.1 为什么独显直连之后亮度滑块会消失
-
-笔记本屏幕的背光通常由**核显（iGPU）的显示管线**驱动，Windows 通过核显驱动暴露
-`WmiMonitorBrightnessMethods` 和 GDI 的亮度控制入口。
-
-开了 **MUX 直连**之后，这条链路被物理旁路：
+Windows 的亮度控制链是：
 
 ```
-混合模式：  GPU 渲染 → iGPU 合成 → iGPU 显示控制器 → 面板背光（Windows 能控）
-直连模式：  dGPU 渲染 → dGPU 显示控制器 → 面板背光（Windows 管不着）
+设置 UI  →  ACPI 背光接口 _BCM  →  显卡驱动 (WDDM)  →  eDP 面板背光
 ```
 
-用设备管理器可以验证：本机 Intel UHD Graphics 的状态是 **`CM_PROB_PHANTOM`（幽灵设备）**——
-驱动还在，但设备不在位。此时 Windows 认定“本显示器不支持亮度控制”，
-于是把滑块整条隐藏，`Fn` 键发出去的 HID 事件也没有接收方。
+其中 `_BCM` 这条 ACPI 通道**由「正在驱动显示输出的那块 GPU」负责注册**。多 GPU 笔记本
+通常由**核显（iGPU）**注册，独显只做渲染、不算显示适配器。
 
-### 3.2 走过的四条死路（为什么只能走 gamma）
+一旦 BIOS 里把屏幕切到 **MUX 直连独显**（Discrete / dGPU only）：
 
-按“侵入性从低到高”的顺序试过，前四条全部被证伪，记录在此免得后来人重踩：
+| 现象 | 技术原因 |
+|---|---|
+| 核显变成「幽灵设备」 | `CM_PROB_PHANTOM`，PCI 总线上已经枚举不到它 |
+| 亮度滑块消失 | 核显不在位 → 不再有驱动注册 `_BCM` → Windows 认为这台机器「不支持亮度控制」 |
+| `Fn` 亮度键失效 | 同上，按键产生的 ACPI 事件没有接收方 |
+| WMI 亮度接口「假成功」 | `WmiMonitorBrightnessMethods` 仍存在、101 档齐全、读写都返回成功，但**值写进注册表就完了，面板根本不响应** |
 
-| # | 通道 | 现象 | 为什么不行 |
-|---|---|---|---|
-| 1 | **WMI** `WmiMonitorBrightnessMethods.WmiSetBrightness` | 调用返回成功，读回值确实从 100 变成 20 | 驱动注册了“我有这个能力”，但值只落在驱动内部，**EC 里没有任何字节跟着动**，屏幕纹丝不动。典型的“僵尸接口” |
-| 2 | **直接读写 EC**（`inpoutx64.dll`，端口 `0x62/0x66`） | 能读全表、能写、能读回 | 把 `0x0C`、`0x0E` 等候选偏移逐个写入（这两个字节平时恰好是 `0x64` = 100，很像背光值），屏幕无变化 |
-| 3 | **EC 全表监听 + 人工按键** | 让用户按 `Fn` 亮度键，20 秒内全程采样 EC | **没有任何寄存器跟随亮度单调变化**。说明这块主板的 EC 根本没暴露背光寄存器 |
-| 4 | **厂商控制软件** | 本机的风扇控制工具（`MyFanBoost.exe`）只有一个风扇页 | 没有亮度项；厂商的完整控制中心未安装 |
-| 5 | ✅ **GPU gamma ramp** | `SetDeviceGammaRamp` 写入后**用户肉眼可见变化** | 唯一真正有效的通道 |
-
-> 顺带一个负结论：这台机器上**模拟鼠标输入整体失效**（`SetCursorPos` 返回 0、
-> `SendInput` 返回成功但光标不动、`PostMessage` 被 UIPI 拦），所以也别指望用
-> 自动化脚本去点厂商软件的按钮。
-
-### 3.3 gamma ramp 到底改了什么
-
-`SetDeviceGammaRamp(hdc, ramp)` 传进去的是一张 **256 × 3 通道 × 16 位** 的查找表
-（共 768 个 `WORD`，范围 0~65535）：
+NVIDIA 驱动里有个开关 `EnableBrightnessControl`（DWORD），理论上可以让它接管背光接口：
 
 ```
-输入像素值 i (0..255)  ──查表──▶  输出值 ramp[通道][i] (0..65535)
+HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000
+    EnableBrightnessControl = 1
 ```
 
-这张表作用在**显示控制器扫描输出的最后一级**，也就是像素已经合成完、正要送进面板的那一刻。
-本程序的曲线：
+**实测：在部分机型上无效。** 尤其在面板背光由 **EC（嵌入式控制器）直接驱动**、不实现
+标准 `_BCM` 的机型上，加了这个值重启后滑块依然不出现。本工具作者的机器
+（机械革命 `23090RA98C`，RTX 4060 Laptop，面板 `TL160ADMP11-0`）就属于这一类。
 
-| 目标 | 映射函数 | 理由 |
+进一步实验还排除了 EC 直写：**对 EC 全表做高频采样，同时反复按 `Fn` 亮度键，
+20 秒内没有任何寄存器出现跟随亮度的单调变化** —— 说明这台机器的 EC 没有暴露可写的
+背光寄存器，或者说背光不归 EC 的通用寄存器管。
+
+> 结论：在这类机器上，「系统原生亮度」这条路在硬件层面就没接上，不是设置藏起来了。
+
+### 4.2 本工具的做法：GPU Gamma Ramp
+
+既然显示输出一定存在，那就改**显示输出本身**。
+
+```c
+BOOL SetDeviceGammaRamp(HDC hdc, LPVOID lpRamp);
+```
+
+`lpRamp` 是 768 个 `WORD`（3 通道 × 256 项，每项 0~65535），即 R/G/B 三条查找表。
+每一档输入值经查表后映射到输出值，作用于 **GPU 扫描输出（scan-out）阶段的最后一步**。
+
+曲线生成（`make_ramp`）：
+
+```
+factor <= 1.0 :  v = x * factor          # 线性压暗，整体等比降低
+factor >  1.0 :  v = x ** (1 / factor)   # 幂函数提亮，暗部抬升、高光不削顶
+val = round(v * 65535)
+```
+
+为什么提亮用幂函数而不是乘法：线性放大到 1.2 倍时，`x=1.0` 会溢出到 65535 以上被截断，
+高光死白一片；幂函数则以 `(0,0) (1,1)` 为不动点，只抬暗部、亮部自然收敛。
+
+### 4.3 三个必须遵守的实现约束
+
+这三条是踩坑换来的，改代码时别动：
+
+**① 必须长期持有 HDC，绝不 ReleaseDC**
+
+```python
+HDC = user32.GetDC(None)   # 进程生命周期内一直拿着
+```
+
+一旦 `ReleaseDC`，DWM 会在下一次合成时把 gamma ramp 重置回默认值，表现为
+「滑动条松开手，亮度自己弹回去」。
+
+**② 静止时绝不后台轮询写 gamma**
+
+每一次 `SetDeviceGammaRamp` 都会让面板做一次 LUT 切换，肉眼看就是**闪一下**。
+如果每 2 秒重写一次做「保活」，屏幕会持续轻微闪烁。
+
+本工具的策略：**只在「程序打开时」和「用户拖动滑条时」写**，静止时完全不碰。
+
+**③ 拖动必须节流**
+
+滑条 `command` 在拖动过程中每像素都会触发一次。直接用会导致几十次连续 LUT 切换，
+看起来就是疯狂闪烁。所以引入 48ms 节流：拖动过程中只重置定时器，松手后才写最终值。
+
+**附带收获**：早期版本闪烁的另一个原因是**同时跑了两个实例**，两个进程各写各的 ramp，
+屏幕就在两个值之间来回跳。故引入**命名 Mutex 单实例锁**：
+
+```python
+_MUTEX = kernel32.CreateMutexW(None, True, APP_NAME + "_Mutex_v4")
+if kernel32.GetLastError() == 183:   # ERROR_ALREADY_EXISTS
+    # 找到已有窗口 → ShowWindow(SW_RESTORE) + SetForegroundWindow → 自己 exit
+```
+
+**这也是重复双击程序会把窗口唤回前台的原因**：不是开新窗口，是把旧窗口叫出来。
+
+### 4.4 为什么 Gamma 和「真背光」观感不同
+
+| | Gamma Ramp | 真背光（PWM/DC 调光） |
 |---|---|---|
-| 调暗（factor < 1） | `out = i × factor` | 线性缩放。暗部整体压下去但保持比例，不会糊成一片纯黑 |
-| 调亮（factor > 1） | `out = i ^ (1/factor)` | 幂函数。中间调提得最多，高光段收着提，避免白色区域直接削顶成一片惨白 |
+| 功耗 | 不变，灯管还是最亮 | 降低 |
+| 黑位 | 灰的会被压成纯黑，**暗部细节丢失** | 整体等比变暗，细节保留 |
+| 最小亮度 | 有个下限（再压就全黑了） | 可以到很暗 |
 
-16 位精度意味着每档的量化误差极小（65536 级），所以 20% 也不会出现色带。
+所以 gamma 版在低亮度下会「糊掉暗部细节」，这是原理决定的，不是实现缺陷。
+对本项目的目标（滑块消失的机器上先有个能用的调节手段）来说，这是可接受的取舍。
 
-### 3.4 三个必须处理的坑
+### 4.5 托盘图标为什么需要额外处理
 
-**(1) HDC 必须一直持有，不能释放**
+Windows 11 会**默认把所有新出现的托盘图标折叠进「向上箭头」溢出区**，用户第一反应
+就是「图标没出现 / 这程序是不是没托盘」。
 
-`GetDC(NULL)` 拿到的 DC 一旦 `ReleaseDC`，DWM 会立即把整条 ramp 重置回线性默认值。
-所以程序把每个显示器的 HDC **长期持有到退出为止**，只在关闭时统一释放。
-这也是为什么它不适合做成“调用一次就退出的命令行工具”——那种做法改完就没效果。
+这个「是否固定显示」的状态存在：
 
-**(2) DWM 会周期性 / 事件性地把它冲掉**
+```
+HKCU\Control Panel\NotifyIconSettings\<hash>
+    ExecutablePath  REG_SZ    <exe 绝对路径>
+    IsPromoted      REG_DWORD 0 | 1     # 1 = 固定到托盘可见区
+```
 
-切全屏、改分辨率、显示器热插拔、GPU 驱动重启（TDR）之后，ramp 都可能被打回默认。
-程序里有一个 **每 2 秒的校对线程**：`GetDeviceGammaRamp` 读回中点值，
-和期望值差超过 800（满量程 65535）就立刻补写。所以中途被冲掉会自动恢复，
-不需要你重开程序。
+官方**没有提供任何 API** 来设置它，而 `<hash>` 是 Explorer 根据可执行文件路径等
+内部规则算出来的，第三方算不出来。
 
-**(3) 任何截图都测不出变化**
+解法：**枚举全部子键，按 `ExecutablePath` 反查**，命中后写 `IsPromoted=1`。
 
-gamma 作用在**扫描输出末段**，而截图（包括 `mss`、`BitBlt`、`Print Screen`、
-OBS 的显示捕获）抓的是 **DWM 合成后的表面**——在 gamma 应用之前。
+```python
+for i in range(winreg.QueryInfoKey(base)[0]):
+    k = winreg.OpenKey(base, winreg.EnumKey(base, i), 0, KEY_READ | KEY_WRITE)
+    if winreg.QueryValueEx(k, "ExecutablePath")[0].lower() == target.lower():
+        winreg.SetValueEx(k, "IsPromoted", 0, winreg.REG_DWORD, 1)
+```
 
-所以：
+**时序要求**：这个注册表项是 Explorer 在图标真正出现后才创建的。程序刚启动那几百毫秒
+它还不存在，只调一次必然失败。所以用退避重试：
 
-- ❌ 不要用“截图像素平均亮度不变”来验证它无效；
-- ✅ 验证方法只有一个：**人眼看着屏幕**。
+```python
+for delay in (0.6, 1.5, 3.0, 5.0, 8.0, 12.0, 20.0):
+    time.sleep(delay)
+    if promote_tray_icon():
+        break
+```
 
-这一点在本项目的排查里被反复踩过：EC 写入、WMI 写入、gamma 写入，
-三者在截图上全部“毫无变化”，其中只有 gamma 是真正生效的。
-**测量手段不适用，不代表功能不成立。**
+**用户视角：双击打开，图标自动固定到可见区，不需要任何手动配置。**
+
+### 4.6 开机自启
+
+写用户级 Run 键，不需要管理员权限、不需要计划任务、不写服务：
+
+```
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+    DfyBrightnessCtl = "<exe 全路径>" --tray
+```
+
+`--tray` 表示**静默启动，直接进托盘不开窗口**，避免开机时弹一个窗口出来。
+
+脚本模式（未打包）会自动补上 `pythonw.exe` 的完整路径，所以两种模式共用同一份代码。
+
+### 4.7 单文件 EXE 打包的两个坑
+
+**坑 1：`__file__` 指向临时解包目录**
+
+PyInstaller `--onefile` 运行时会把内容解压到 `%TEMP%\_MEIxxxx`，
+此时 `os.path.dirname(__file__)` 指向那个临时目录 —— 配置文件会写到里面，
+程序一退就被清理，等于配置永远存不住。
+
+正确写法：
+
+```python
+def _base_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))   # exe 自身所在目录
+    return os.path.dirname(os.path.abspath(__file__))
+```
+
+**坑 2：托盘依赖必须显式确认已打进包**
+
+`pystray` 和 `Pillow` 都是动态 import 的，PyInstaller 有时会漏。
+打包后检查体积能快速判断：纯 tkinter 约 10 MB，带上 Pillow 后约 31 MB。
+若仍是 10 MB，说明依赖没进去，托盘会静默失效（代码里有 `HAS_TRAY` 兜底，不崩，但没图标）。
+
+打包命令：
+
+```bash
+pyinstaller --noconfirm --onefile --windowed \
+  --name "电脑亮度控制" \
+  --icon brightness.ico \
+  电脑亮度控制.pyw
+```
+
+## 五、兼容性
+
+| 环境 | 状态 |
+|---|---|
+| Windows 11 / Windows 10 | ✅ |
+| 独显直连（核显 phantom） | ✅ 本工具的目标场景 |
+| 混合模式 / 单显卡 | ✅ 可用（但系统滑块本来就有，没必须先用它） |
+| 需要管理员权限 | ❌ 不需要 |
+| 需要 Python / .NET / VC++ 运行库 | ❌ 都不需要 |
+
+**已知限制**
+
+- 全屏独占（exclusive fullscreen）游戏里，gamma 可能被游戏自己在初始化时覆盖掉。
+  无边框窗口模式一般没问题。
+- HDR 开启时，gamma ramp 对 SDR 内容生效路径不同，效果可能不明显。
+- 多显示器时只作用于主显示器（`GetDC(None)` 拿的是主屏 DC）。
+- 这是**软件层**亮度，不省电。
+
+## 六、协议与来源声明
+
+### 6.1 本仓库协议
+
+**MIT No Attribution（MIT-0）** —— 见 [LICENSE](LICENSE)。
+
+可以随便用、改、商用、闭源分发，**不需要保留版权声明**。
+
+### 6.2 关于第三方「混合协议」的边界说明
+
+本项目在立项时参考了作者本机另一款自研上位机软件（下称「原软件」，其自身采用
+**多协议混合授权**：部分组件为自有闭源、部分组件沿用第三方协议，两者边界由原软件
+自行界定）。为避免授权污染，本项目做了如下严格隔离：
+
+| 项 | 说明 |
+|---|---|
+| **代码** | 100% 从零编写，未复制原软件的任何源码、二进制、资源文件 |
+| **依赖** | 仅用 Python 标准库 + `pystray` + `Pillow`（MIT / HPND 协议），**未链接原软件的任何模块或 DLL** |
+| **图标** | 运行时由 Pillow 在内存中绘制，**未使用原软件的任何图像资源** |
+| **算法** | 调用的是 Windows 官方 Win32 API（`SetDeviceGammaRamp`）与注册表，不存在借用原软件实现的问题 |
+| **配置** | 独立 JSON 文件，与原软件的配置体系无交集 |
+
+因此：**本仓库整体可以、也只以 MIT-0 单独授权**，不继承原软件的任何协议义务。
+原软件的授权条款不适用于本项目，如同它不适用于任何独立编写的第三方软件。
+
+> 换句话说：原软件是「混合协议」，本项目是「单一 MIT-0 协议」，两者互不影响。
+> 这里特别写明，只是为了让使用者放心 —— 拿到这份代码不承担任何额外义务。
+
+## 七、排错
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| 拖滑条没反应 | 面板刚唤醒，等 2 秒再拖；或确认没有别的 gamma 工具在抢（f.lux、Night Light 强模式） |
+| 松手亮度自己弹回去 | 有别的进程在重写 gamma ramp，检查是否开了两个实例或第三方护眼软件 |
+| 屏幕持续轻微闪 | 同上，几乎一定是多实例或外部工具冲突 |
+| 托盘没有图标 | 本工具已做自动 `IsPromoted`；若仍看不到，点一下「向上箭头」溢出区看看 |
+| 全屏游戏里失效 | 游戏初始化时覆盖了 gamma，改无边框窗口模式 |
+| 想要更暗 | 滑条下限 20%；再往下画面信息基本全丢，意义不大 |
 
 ---
 
-## 四、适用范围与局限（请先读）
-
-- **它改的是画面输出，不是面板背光**。所以：
-  - 省电效果远不如真背光调节（背光才是笔记本耗电大头）；
-  - 调到很暗时，暗部细节会先丢掉，而不是像真背光那样整体均匀变暗；
-  - OLED 屏上效果会更“硬”，因为像素本身就在发光。
-- **HDR 开启时**可能被系统接管而无效，先关 HDR 再试。
-- **部分独占全屏游戏**会自己重置显示模式，ramp 可能被清掉；本程序的 2 秒校对通常能补回来，
-  但如果游戏用独占全屏 + 自定义刷新率，建议改成无边框窗口。
-- **多显示器**：分别对每个显示器写入同一曲线，不区分彼此。
-- **不会以管理员身份运行，也不需要**。只调 `gdi32`，普通用户权限即可。
-- 如果程序异常退出（任务管理器强杀），ramp 可能留在暗的状态：
-  重新打开程序点「日常 100」或直接跑 `--set 100 --exit` 即可复位。
-
----
-
-## 五、和厂商工具的关系
-
-本项目**不包含任何厂商工具的文件**，也**不依赖**它们（包括常见的
-`inpoutx64.dll` 这类端口读写组件）。它只用 Windows 自带的 `gdi32` / `user32` / `kernel32`。
-
-如果你机器上有厂商的完整控制中心（能调亮度的那种），优先用它——走 EC 的真背光调节
-体验更好、也更省电。GammaBright 是给「厂商工具没装 / 不提供」的机型兜底用的。
-
-详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
-
----
-
-## 六、许可
-
-[MIT-0（MIT No Attribution）](LICENSE) —— 复制、修改、商用、再发布都可以，
-**不需要保留版权声明，也不需要署名**。
-
----
-
-## English
-
-**GammaBright** — screen brightness control for laptops in discrete-GPU-only (MUX) mode,
-where Windows hides the brightness slider entirely.
-
-It manipulates the **GPU gamma ramp** (`SetDeviceGammaRamp`) instead of the backlight,
-which is the only channel that works when the iGPU is a phantom device.
-
-- Keep the HDC alive for the process lifetime (DWM resets the ramp on release).
-- Re-assert every 2s (fullscreen switches / resolution changes wipe it).
-- **No screenshot can prove or disprove it** — gamma is applied at scan-out, after DWM composition.
-
-Zero dependencies beyond the Python standard library and Windows system DLLs.
-Licensed under **MIT-0**, no attribution required.
+**作者**：dykx2026 · **协议**：MIT-0
